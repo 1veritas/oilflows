@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Global Oil Demand Flows</title>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+  <style>
+    :root {
+      --bg: #07111f;
+      --panel: #0d1b2e;
+      --panel2: #10243c;
+      --text: #eef5ff;
+      --muted: #93a8c2;
+      --line: rgba(255,255,255,0.15);
+      --accent: #f5a742;
+      --shock: #ff4d4d;
+      --stock: #81d4fa;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--text);
+      background: radial-gradient(circle at top left, #112846, #07111f 48%, #040812 100%);
+    }
+
+    header {
+      padding: 28px 36px 16px;
+      display: flex;
+      justify-content: space-between;
+      gap: 24px;
+      align-items: flex-end;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: clamp(28px, 4vw, 48px);
+      letter-spacing: -0.045em;
+      line-height: 0.95;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      max-width: 850px;
+      line-height: 1.45;
+      font-size: 15px;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      min-width: 330px;
+    }
+
+    button, select {
+      background: rgba(255,255,255,0.08);
+      color: var(--text);
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 999px;
+      padding: 10px 14px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    button.active {
+      background: var(--accent);
+      color: #1a1204;
+      border-color: transparent;
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: minmax(680px, 1.8fr) minmax(360px, 0.9fr);
+      gap: 18px;
+      padding: 0 24px 24px;
+    }
+
+    .panel {
+      background: linear-gradient(180deg, rgba(18,39,65,0.88), rgba(9,20,35,0.92));
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 28px;
+      box-shadow: 0 20px 80px rgba(0,0,0,0.35);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .panel-header {
+      padding: 18px 22px 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+
+    .metric-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      padding: 0 22px 14px;
+    }
+
+    .metric {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 18px;
+      padding: 12px;
+    }
+
+    .metric .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+    .metric .value { font-size: 24px; font-weight: 800; margin-top: 4px; }
+
+    #mapWrap { height: 660px; }
+    svg { width: 100%; height: 100%; display: block; }
+
+    .country { fill: rgba(255,255,255,0.055); stroke: rgba(255,255,255,0.12); stroke-width: 0.45; }
+    .graticule { fill: none; stroke: rgba(255,255,255,0.08); stroke-width: 0.5; }
+    .flow { fill: none; stroke-linecap: round; mix-blend-mode: screen; opacity: 0.78; }
+    .flow.hidden { opacity: 0.06; }
+    .region-dot { stroke: rgba(255,255,255,0.85); stroke-width: 1.5; }
+    .region-label { font-size: 11px; fill: #dce9f8; font-weight: 700; paint-order: stroke; stroke: #06101d; stroke-width: 3px; }
+    .flow-label { font-size: 10px; fill: #fff; font-weight: 800; paint-order: stroke; stroke: #06101d; stroke-width: 3px; pointer-events: none; }
+    .stock-bubble { fill: rgba(129, 212, 250, 0.20); stroke: rgba(129, 212, 250, 0.85); stroke-width: 1.5; }
+    .stock-text { font-size: 10px; fill: #bfefff; font-weight: 800; paint-order: stroke; stroke: #06101d; stroke-width: 3px; }
+
+    .tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(5, 10, 18, 0.95);
+      border: 1px solid rgba(255,255,255,0.18);
+      color: white;
+      padding: 10px 12px;
+      border-radius: 14px;
+      font-size: 12px;
+      line-height: 1.35;
+      opacity: 0;
+      max-width: 260px;
+      box-shadow: 0 15px 40px rgba(0,0,0,0.45);
+      z-index: 10;
+    }
+
+    .side-content { padding: 0 18px 20px; }
+    .toggle-row { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 22px 16px; }
+    .pill { font-size: 12px; padding: 7px 10px; }
+
+    .sector-row, .stock-row {
+      display: grid;
+      grid-template-columns: 128px 1fr 52px;
+      gap: 10px;
+      align-items: center;
+      margin: 10px 0;
+      font-size: 12px;
+    }
+
+    .bar-bg {
+      height: 12px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.08);
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #f3b36b, #ff7043);
+      transition: width 450ms ease;
+    }
+
+    .stock-fill { background: linear-gradient(90deg, #81d4fa, #4fc3f7); }
+    .small-note { color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 16px; }
+
+    #sankeyPanel { min-height: 520px; }
+    #sankeyWrap { height: 520px; }
+    .node rect { fill: rgba(255,255,255,0.12); stroke: rgba(255,255,255,0.2); rx: 6; }
+    .node text { fill: #e9f2ff; font-size: 10px; font-weight: 700; }
+    .sankey-link { fill: none; stroke-opacity: 0.42; mix-blend-mode: screen; }
+
+    footer {
+      color: var(--muted);
+      padding: 0 36px 26px;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    @media (max-width: 1080px) {
+      header, main { display: block; }
+      .toolbar { justify-content: flex-start; margin-top: 16px; }
+      main { padding: 0 14px 18px; }
+      .panel { margin-bottom: 16px; }
+      #mapWrap { height: 560px; }
+      .metric-strip { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Global oil flows and demand buffers</h1>
+      <div class="subtitle">Interactive visual estimate of 2024 baseline oil flows, regional consumption, sector demand, and stock buffers. Toggle the Hormuz shock case to show demand destruction and emergency stock drawdowns.</div>
+    </div>
+    <div class="toolbar">
+      <button id="baselineBtn" class="active">Baseline</button>
+      <button id="shockBtn">Hormuz stress case</button>
+      <button id="labelsBtn" class="active">Labels</button>
+      <button id="stocksBtn" class="active">Stocks</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Map view: traded flows + domestic consumption loops</h2>
+        <div style="color:var(--muted);font-size:12px">Flow width = mb/d · Bubble area = mb stocks</div>
+      </div>
+      <div class="metric-strip">
+        <div class="metric"><div class="label">Global demand</div><div class="value" id="demandMetric">103.6</div></div>
+        <div class="metric"><div class="label">Visible trade flows</div><div class="value" id="tradeMetric">46.2</div></div>
+        <div class="metric"><div class="label">Stocks shown</div><div class="value">6,210</div></div>
+        <div class="metric"><div class="label">Shock draw</div><div class="value" id="drawMetric">0.0</div></div>
+      </div>
+      <div id="mapWrap"></div>
+      <div class="tooltip" id="tooltip"></div>
+    </section>
+
+    <section>
+      <div class="panel" style="margin-bottom:18px">
+        <div class="panel-header"><h2>End-use demand</h2><span style="color:var(--muted);font-size:12px">mb/d</span></div>
+        <div class="side-content" id="sectorBars"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><h2>Regional stock buffers</h2><span style="color:var(--muted);font-size:12px">million barrels</span></div>
+        <div class="side-content" id="stockBars"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="sankeyPanel" style="grid-column:1 / -1">
+      <div class="panel-header">
+        <h2>Sankey-style structure: supply → region → sector</h2>
+        <div style="color:var(--muted);font-size:12px">Top region/sector flows shown for readability</div>
+      </div>
+      <div class="toggle-row">
+        <button class="pill active" data-filter="all">All</button>
+        <button class="pill" data-filter="middle_east_supply">Middle East</button>
+        <button class="pill" data-filter="us_supply">United States</button>
+        <button class="pill" data-filter="russia_supply">Russia</button>
+        <button class="pill" data-filter="china_demand">China demand</button>
+        <button class="pill" data-filter="europe_demand">Europe demand</button>
+      </div>
+      <div id="sankeyWrap"></div>
+    </section>
+  </main>
+
+  <footer>
+    Rounded chart-ready estimates for visualization. Flow values are million barrels per day; stock values are million barrels. Stock buffers combine strategic and commercial inventories and are shown as context, not as baseline daily flows.
+  </footer>
+
+<script>
+const regions = {
+  middle_east: { name: "Middle East", lon: 48, lat: 26, demand: 9.0, stocks: 700, color: "#ff9f43" },
+  china: { name: "China", lon: 104, lat: 35, demand: 16.5, stocks: 1350, color: "#ff6b6b" },
+  other_asia: { name: "Other Asia-Pacific", lon: 113, lat: 8, demand: 12.0, stocks: 620, color: "#26de81" },
+  india: { name: "India", lon: 78, lat: 22, demand: 5.5, stocks: 240, color: "#fed330" },
+  japan: { name: "Japan", lon: 138, lat: 37, demand: 3.3, stocks: 480, color: "#a55eea" },
+  us: { name: "United States", lon: -98, lat: 39, demand: 20.0, stocks: 820, color: "#45aaf2" },
+  canada: { name: "Canada", lon: -106, lat: 56, demand: 2.5, stocks: 120, color: "#4b7bec" },
+  europe: { name: "Europe", lon: 10, lat: 50, demand: 14.0, stocks: 880, color: "#f7b731" },
+  russia: { name: "Russia", lon: 75, lat: 60, demand: 3.5, stocks: 380, color: "#20bf6b" },
+  latin_america: { name: "Latin America", lon: -60, lat: -15, demand: 7.0, stocks: 300, color: "#eb3b5a" },
+  africa: { name: "Africa", lon: 20, lat: 1, demand: 5.0, stocks: 220, color: "#0fb9b1" },
+  north_africa: { name: "North Africa", lon: 15, lat: 28, demand: 0, stocks: 0, color: "#0fb9b1" },
+  west_africa: { name: "West Africa", lon: 0, lat: 8, demand: 0, stocks: 0, color: "#0fb9b1" },
+  singapore: { name: "Singapore hub", lon: 104, lat: 1.3, demand: 0, stocks: 0, color: "#2bcbba" },
+  australasia: { name: "Australasia", lon: 134, lat: -25, demand: 1.3, stocks: 100, color: "#778ca3" }
+};
+
+const flows = [
+  ["middle_east","china",6.9], ["middle_east","other_asia",5.3], ["canada","us",4.6], ["us","europe",3.0],
+  ["middle_east","india",3.0], ["middle_east","europe",2.6], ["russia","china",2.5], ["middle_east","japan",2.4],
+  ["russia","india",1.9], ["us","latin_america",1.7], ["north_africa","europe",1.6], ["russia","europe",1.3],
+  ["latin_america","us",1.2], ["latin_america","china",1.2], ["west_africa","europe",1.2], ["west_africa","china",1.0],
+  ["singapore","other_asia",1.0], ["us","china",0.6], ["other_asia","australasia",0.6], ["india","europe",0.6]
+].map(d => ({source:d[0], target:d[1], value:d[2]}));
+
+const domestic = [
+  ["us",14.2], ["china",4.3], ["europe",2.1], ["india",0.6], ["japan",0.1], ["other_asia",5.7],
+  ["middle_east",9.0], ["russia",3.5], ["latin_america",5.3], ["africa",3.8], ["canada",2.5], ["australasia",0.7]
+].map(d => ({region:d[0], value:d[1]}));
+
+const sectors = [
+  ["Road transport",45.5], ["Petrochemicals",17.5], ["Other industry",12.0], ["Aviation",7.6],
+  ["Buildings/agriculture",7.0], ["Marine shipping",5.0], ["Power generation",5.0], ["Other",4.0]
+].map(d => ({name:d[0], value:d[1]}));
+
+const stockDraw = {
+  china: 2.0, europe: 1.5, us: 1.2, japan: 0.8, india: 0.8, other_asia: 1.0, africa: 0.4, latin_america: 0.3
+};
+
+let state = { shock: false, labels: true, stocks: true, filter: "all" };
+
+const tooltip = d3.select("#tooltip");
+
+function greatCirclePath(projection, a, b) {
+  const source = [regions[a].lon, regions[a].lat];
+  const target = [regions[b].lon, regions[b].lat];
+  const interp = d3.geoInterpolate(source, target);
+  const steps = 48;
+  const coords = d3.range(steps + 1).map(i => projection(interp(i / steps))).filter(Boolean);
+  return d3.line().curve(d3.curveBasis)(coords);
+}
+
+function drawMap() {
+  const wrap = document.getElementById("mapWrap");
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  d3.select("#mapWrap").selectAll("*").remove();
+  const svg = d3.select("#mapWrap").append("svg").attr("viewBox", [0,0,w,h]);
+  const projection = d3.geoNaturalEarth1().fitExtent([[18, 18], [w-18, h-42]], {type:"Sphere"});
+  const path = d3.geoPath(projection);
+
+  const graticule = d3.geoGraticule10();
+  svg.append("path").datum(graticule).attr("class","graticule").attr("d", path);
+  svg.append("path").datum({type:"Sphere"}).attr("fill","rgba(255,255,255,0.025)").attr("stroke","rgba(255,255,255,0.16)").attr("d", path);
+
+  d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json").then(world => {
+    const countries = topojson.feature(world, world.objects.countries);
+    svg.insert("g", ":first-child").selectAll("path")
+      .data(countries.features)
+      .join("path")
+      .attr("class","country")
+      .attr("d", path);
+  });
+
+  const width = d3.scaleSqrt().domain([0.5, 7]).range([1.5, 12]);
+  const bubble = d3.scaleSqrt().domain([100, 1350]).range([7, 30]);
+
+  const flowG = svg.append("g");
+  flowG.selectAll("path")
+    .data(flows)
+    .join("path")
+    .attr("class", d => "flow " + (state.shock && d.source === "middle_east" ? "hidden" : ""))
+    .attr("d", d => greatCirclePath(projection, d.source, d.target))
+    .attr("stroke", d => state.shock && d.source === "middle_east" ? "#555" : regions[d.source].color)
+    .attr("stroke-width", d => width(d.value))
+    .on("mousemove", (event,d) => showTip(event, `<b>${regions[d.source].name} → ${regions[d.target].name}</b><br>${d.value.toFixed(1)} mb/d${state.shock && d.source === "middle_east" ? "<br><span style='color:#ff7777'>Constrained in Hormuz stress case</span>" : ""}`))
+    .on("mouseleave", hideTip);
+
+  const domesticG = svg.append("g");
+  domesticG.selectAll("circle.domestic")
+    .data(domestic)
+    .join("circle")
+    .attr("cx", d => projection([regions[d.region].lon, regions[d.region].lat])[0])
+    .attr("cy", d => projection([regions[d.region].lon, regions[d.region].lat])[1])
+    .attr("r", d => Math.max(4, width(d.value) * 1.5))
+    .attr("fill", "none")
+    .attr("stroke", d => regions[d.region].color)
+    .attr("stroke-width", 2)
+    .attr("stroke-dasharray", "4 4")
+    .attr("opacity", 0.78)
+    .on("mousemove", (event,d) => showTip(event, `<b>${regions[d.region].name} domestic consumption</b><br>${d.value.toFixed(1)} mb/d produced and used within region`))
+    .on("mouseleave", hideTip);
+
+  const stockData = Object.entries(regions).filter(([k,r]) => r.stocks > 0).map(([key, r]) => ({key, ...r}));
+  const stocksG = svg.append("g").attr("opacity", state.stocks ? 1 : 0);
+  stocksG.selectAll("circle.stock-bubble")
+    .data(stockData)
+    .join("circle")
+    .attr("class","stock-bubble")
+    .attr("cx", d => projection([d.lon, d.lat])[0] + 22)
+    .attr("cy", d => projection([d.lon, d.lat])[1] - 22)
+    .attr("r", d => bubble(d.stocks))
+    .on("mousemove", (event,d) => showTip(event, `<b>${d.name} stocks</b><br>${d.stocks.toLocaleString()} mb<br>${(d.stocks/d.demand).toFixed(0)} days of demand${state.shock && stockDraw[d.key] ? `<br>Stress draw: ${stockDraw[d.key].toFixed(1)} mb/d` : ""}`))
+    .on("mouseleave", hideTip);
+
+  stocksG.selectAll("text.stock-text")
+    .data(stockData)
+    .join("text")
+    .attr("class","stock-text")
+    .attr("x", d => projection([d.lon, d.lat])[0] + 22)
+    .attr("y", d => projection([d.lon, d.lat])[1] - 18)
+    .attr("text-anchor","middle")
+    .text(d => d.stocks >= 1000 ? `${(d.stocks/1000).toFixed(1)}bn` : `${d.stocks}`)
+    .style("display", state.labels ? null : "none");
+
+  const regionG = svg.append("g");
+  regionG.selectAll("circle.region-dot")
+    .data(Object.entries(regions).filter(([k,r]) => r.demand > 0).map(([key,r]) => ({key,...r})))
+    .join("circle")
+    .attr("class","region-dot")
+    .attr("cx", d => projection([d.lon, d.lat])[0])
+    .attr("cy", d => projection([d.lon, d.lat])[1])
+    .attr("r", d => Math.max(4, Math.sqrt(d.demand) * 2.2))
+    .attr("fill", d => d.color)
+    .on("mousemove", (event,d) => showTip(event, `<b>${d.name}</b><br>Demand: ${d.demand.toFixed(1)} mb/d<br>Stocks: ${d.stocks.toLocaleString()} mb`))
+    .on("mouseleave", hideTip);
+
+  regionG.selectAll("text.region-label")
+    .data(Object.entries(regions).filter(([k,r]) => r.demand > 0).map(([key,r]) => ({key,...r})))
+    .join("text")
+    .attr("class","region-label")
+    .attr("x", d => projection([d.lon, d.lat])[0] + 8)
+    .attr("y", d => projection([d.lon, d.lat])[1] - 8)
+    .text(d => d.name)
+    .style("display", state.labels ? null : "none");
+
+  const labelFlows = flows.filter(d => d.value >= 1.6);
+  svg.append("g").selectAll("text.flow-label")
+    .data(labelFlows)
+    .join("text")
+    .attr("class","flow-label")
+    .attr("x", d => (projection([regions[d.source].lon, regions[d.source].lat])[0] + projection([regions[d.target].lon, regions[d.target].lat])[0]) / 2)
+    .attr("y", d => (projection([regions[d.source].lon, regions[d.source].lat])[1] + projection([regions[d.target].lon, regions[d.target].lat])[1]) / 2 - 8)
+    .attr("text-anchor","middle")
+    .text(d => `${d.value.toFixed(1)}`)
+    .style("display", state.labels ? null : "none");
+
+  if (state.shock) {
+    svg.append("text")
+      .attr("x", 24).attr("y", h-28)
+      .attr("fill", "#ffb3b3").attr("font-size", 13).attr("font-weight", 800)
+      .text("Hormuz stress: illustrative 12.3 mb/d supply loss, 4.0 mb/d demand destruction, 8.0 mb/d stock draw.");
+  }
+}
+
+function showTip(event, html) {
+  tooltip.html(html).style("opacity", 1).style("left", (event.pageX + 14) + "px").style("top", (event.pageY + 14) + "px");
+}
+function hideTip() { tooltip.style("opacity", 0); }
+
+function renderBars() {
+  d3.select("#sectorBars").selectAll("*").remove();
+  const maxSector = d3.max(sectors, d => d.value);
+  const adjusted = sectors.map(d => {
+    if (!state.shock) return d;
+    const cuts = {"Road transport":1.1,"Petrochemicals":1.4,"Other industry":0.5,"Aviation":0.6,"Buildings/agriculture":0.1,"Marine shipping":0.2,"Power generation":0.1,"Other":0.0};
+    return { ...d, value: Math.max(0, d.value - (cuts[d.name] || 0)), cut: cuts[d.name] || 0 };
+  });
+  const rows = d3.select("#sectorBars").selectAll(".sector-row").data(adjusted).join("div").attr("class","sector-row");
+  rows.append("div").text(d => d.name);
+  rows.append("div").attr("class","bar-bg").append("div").attr("class","bar-fill").style("width", d => `${100*d.value/maxSector}%`);
+  rows.append("div").style("text-align","right").style("font-weight",800).text(d => d.value.toFixed(1));
+  d3.select("#sectorBars").append("div").attr("class","small-note").text(state.shock ? "Stress view subtracts an illustrative 4.0 mb/d of demand destruction, concentrated in petrochemicals, road transport, and aviation." : "Baseline sector demand reconciles to approximately 103.6 mb/d.");
+
+  d3.select("#stockBars").selectAll("*").remove();
+  const stockRows = Object.entries(regions).filter(([k,r]) => r.stocks > 0).map(([key,r]) => ({key,...r})).sort((a,b)=>b.stocks-a.stocks);
+  const maxStock = d3.max(stockRows, d => d.stocks);
+  const srows = d3.select("#stockBars").selectAll(".stock-row").data(stockRows).join("div").attr("class","stock-row");
+  srows.append("div").text(d => d.name);
+  srows.append("div").attr("class","bar-bg").append("div").attr("class","bar-fill stock-fill").style("width", d => `${100*d.stocks/maxStock}%`);
+  srows.append("div").style("text-align","right").style("font-weight",800).text(d => d.stocks >= 1000 ? `${(d.stocks/1000).toFixed(2)}bn` : d.stocks);
+}
+
+function drawSankeyLite() {
+  const wrap = document.getElementById("sankeyWrap");
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  d3.select("#sankeyWrap").selectAll("*").remove();
+  const svg = d3.select("#sankeyWrap").append("svg").attr("viewBox", [0,0,w,h]);
+  const cols = { supply: 90, region: w*0.48, sector: w-180 };
+  const supplyNodes = ["middle_east_supply","us_supply","russia_supply","canada_supply","latin_america_supply","africa_supply","other_asia_supply","india_supply","china_supply","europe_supply"];
+  const regionNodes = ["us_demand","china_demand","europe_demand","india_demand","other_asia_demand","middle_east_demand","latin_america_demand","africa_demand","japan_demand","russia_demand"];
+  const sectorNodes = sectors.map(d => d.name.toLowerCase().replace(/[ /]+/g,"_")).map(x => x.replace("buildings_agriculture","buildings_agriculture"));
+  const sectorLabels = {
+    road_transport:"Road transport", petrochemicals:"Petrochemicals", other_industry:"Other industry", aviation:"Aviation",
+    buildings_agriculture:"Buildings/agriculture", marine_shipping:"Marine shipping", power_generation:"Power generation", other:"Other"
+  };
+  const nodeY = (arr, i) => 45 + i * ((h-90)/(arr.length-1));
+  const pos = {};
+  supplyNodes.forEach((id,i)=>pos[id]={x:cols.supply,y:nodeY(supplyNodes,i),label:id.replace("_supply","").replaceAll("_"," ")});
+  regionNodes.forEach((id,i)=>pos[id]={x:cols.region,y:nodeY(regionNodes,i),label:id.replace("_demand","").replaceAll("_"," ")});
+  sectorNodes.forEach((id,i)=>pos[id]={x:cols.sector,y:nodeY(sectorNodes,i),label:sectorLabels[id]});
+
+  const supplyLinks = [
+    ["middle_east_supply","china_demand",6.9],["middle_east_supply","other_asia_demand",5.3],["canada_supply","us_demand",4.6],["us_supply","europe_demand",3.0],["middle_east_supply","india_demand",3.0],["middle_east_supply","europe_demand",2.6],["russia_supply","china_demand",2.5],["middle_east_supply","japan_demand",2.4],["russia_supply","india_demand",1.9],["us_supply","latin_america_demand",1.7],["africa_supply","europe_demand",1.6],["russia_supply","europe_demand",1.3],["latin_america_supply","us_demand",1.2],["latin_america_supply","china_demand",1.2]
+  ];
+  const sectorLinks = [
+    ["us_demand","road_transport",9.0],["us_demand","petrochemicals",3.2],["china_demand","road_transport",6.0],["china_demand","petrochemicals",4.5],["europe_demand","road_transport",6.3],["europe_demand","petrochemicals",1.8],["india_demand","road_transport",2.7],["other_asia_demand","road_transport",5.2],["middle_east_demand","road_transport",4.0],["latin_america_demand","road_transport",3.4],["africa_demand","road_transport",2.5]
+  ];
+  let links = supplyLinks.concat(sectorLinks).map(d => ({source:d[0],target:d[1],value:d[2]})).filter(d => pos[d.source] && pos[d.target]);
+  if (state.filter !== "all") links = links.filter(d => d.source === state.filter || d.target === state.filter || (d.source.includes(state.filter.replace("_demand",""))));
+  const width = d3.scaleSqrt().domain([0.5,9]).range([2,22]);
+  const colorFor = id => id.includes("middle_east") ? "#ff9f43" : id.includes("us") ? "#45aaf2" : id.includes("russia") ? "#20bf6b" : id.includes("china") ? "#ff6b6b" : "#f7b731";
+  svg.selectAll("path")
+    .data(links)
+    .join("path")
+    .attr("class","sankey-link")
+    .attr("d", d => {
+      const s = pos[d.source], t = pos[d.target];
+      const mx = (s.x+t.x)/2;
+      return `M${s.x},${s.y} C${mx},${s.y} ${mx},${t.y} ${t.x},${t.y}`;
+    })
+    .attr("stroke", d => colorFor(d.source))
+    .attr("stroke-width", d => width(d.value));
+
+  const nodeData = Object.entries(pos).map(([id,p]) => ({id,...p}));
+  const nodes = svg.selectAll("g.node").data(nodeData).join("g").attr("class","node").attr("transform", d => `translate(${d.x},${d.y})`);
+  nodes.append("rect").attr("x",-6).attr("y",-14).attr("width",12).attr("height",28);
+  nodes.append("text").attr("x", d => d.x > w*0.75 ? -12 : 12).attr("y",4).attr("text-anchor", d => d.x > w*0.75 ? "end" : "start").text(d => d.label);
+}
+
+function refresh() {
+  d3.select("#baselineBtn").classed("active", !state.shock);
+  d3.select("#shockBtn").classed("active", state.shock);
+  d3.select("#labelsBtn").classed("active", state.labels);
+  d3.select("#stocksBtn").classed("active", state.stocks);
+  d3.select("#demandMetric").text(state.shock ? "99.6" : "103.6");
+  d3.select("#drawMetric").text(state.shock ? "8.0" : "0.0");
+  drawMap(); renderBars(); drawSankeyLite();
+}
+
+d3.select("#baselineBtn").on("click", () => { state.shock = false; refresh(); });
+d3.select("#shockBtn").on("click", () => { state.shock = true; refresh(); });
+d3.select("#labelsBtn").on("click", () => { state.labels = !state.labels; refresh(); });
+d3.select("#stocksBtn").on("click", () => { state.stocks = !state.stocks; refresh(); });
+d3.selectAll(".pill").on("click", function() {
+  d3.selectAll(".pill").classed("active", false);
+  d3.select(this).classed("active", true);
+  state.filter = this.dataset.filter;
+  drawSankeyLite();
+});
+window.addEventListener("resize", () => refresh());
+refresh();
+</script>
+</body>
+</html>
